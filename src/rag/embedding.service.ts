@@ -49,6 +49,83 @@ export class EmbeddingService {
     this.logger.log('✅ All knowledge items embedded');
   }
 
+  private async safeGenerateEmbedding(query: string): Promise<number[]> {
+    try {
+      return await this.generateEmbedding(query);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.logger.warn(
+        `Embedding generation failed, using non-vector retrieval: ${msg}`,
+      );
+      return [];
+    }
+  }
+
+  private async searchKnowledgeByType(
+    query: string,
+    language: string,
+    contentType: 'PATTERN' | 'EXAMPLE',
+    limit: number,
+  ): Promise<
+    {
+      content: string;
+      title: string;
+      tags: string[];
+      category: string;
+      similarity: number;
+    }[]
+  > {
+    const queryEmbedding = await this.safeGenerateEmbedding(query);
+    const typeFilter =
+      contentType === 'PATTERN'
+        ? `("contentType" = 'PATTERN' OR "contentType" IS NULL)`
+        : `"contentType" = 'EXAMPLE'`;
+
+    if (queryEmbedding.length > 0) {
+      try {
+        const results = await this.knowledgeRepo.query(
+          `SELECT 
+            title,
+            content,
+            tags,
+            category,
+            1 - (embedding::vector <=> $1::vector) as similarity
+           FROM knowledge_base
+           WHERE language = $2
+             AND embedding IS NOT NULL
+             AND ${typeFilter}
+           ORDER BY embedding::vector <=> $1::vector
+           LIMIT $3`,
+          [JSON.stringify(queryEmbedding), language, limit],
+        );
+        return results as {
+          content: string;
+          title: string;
+          tags: string[];
+          category: string;
+          similarity: number;
+        }[];
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.logger.warn(
+          `Vector query failed, falling back to relational lookup: ${msg}`,
+        );
+      }
+    }
+
+    const fallback = await this.knowledgeRepo.find({
+      where: { language, contentType },
+      take: limit,
+    });
+    return fallback.map((item) => ({
+      content: item.content,
+      title: item.title,
+      tags: item.tags,
+      category: item.category,
+      similarity: 1,
+    }));
+  }
+
   // ── Search similar PATTERN knowledge by query ──
   async searchSimilar(
     query: string,
@@ -63,31 +140,7 @@ export class EmbeddingService {
       similarity: number;
     }[]
   > {
-    const queryEmbedding = await this.generateEmbedding(query);
-
-    const results = await this.knowledgeRepo.query(
-      `SELECT 
-        title,
-        content,
-        tags,
-        category,
-        1 - (embedding::vector <=> $1::vector) as similarity
-       FROM knowledge_base
-       WHERE language = $2
-         AND embedding IS NOT NULL
-         AND ("contentType" = 'PATTERN' OR "contentType" IS NULL)
-       ORDER BY embedding::vector <=> $1::vector
-       LIMIT $3`,
-      [JSON.stringify(queryEmbedding), language, limit],
-    );
-
-    return results as {
-      content: string;
-      title: string;
-      tags: string[];
-      category: string;
-      similarity: number;
-    }[];
+    return this.searchKnowledgeByType(query, language, 'PATTERN', limit);
   }
 
   /**
@@ -108,30 +161,6 @@ export class EmbeddingService {
       similarity: number;
     }[]
   > {
-    const queryEmbedding = await this.generateEmbedding(query);
-
-    const results = await this.knowledgeRepo.query(
-      `SELECT 
-        title,
-        content,
-        tags,
-        category,
-        1 - (embedding::vector <=> $1::vector) as similarity
-       FROM knowledge_base
-       WHERE language = $2
-         AND embedding IS NOT NULL
-         AND "contentType" = 'EXAMPLE'
-       ORDER BY embedding::vector <=> $1::vector
-       LIMIT $3`,
-      [JSON.stringify(queryEmbedding), language, limit],
-    );
-
-    return results as {
-      content: string;
-      title: string;
-      tags: string[];
-      category: string;
-      similarity: number;
-    }[];
+    return this.searchKnowledgeByType(query, language, 'EXAMPLE', limit);
   }
 }
