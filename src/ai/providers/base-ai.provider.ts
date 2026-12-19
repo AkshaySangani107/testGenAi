@@ -9,6 +9,8 @@ import { withResilience } from '../resilience/resilience.wrapper';
 
 export abstract class BaseAiProvider implements AiProvider {
   protected readonly logger = new Logger(this.constructor.name);
+  protected retryAttempts = 3;
+  protected attemptTimeoutMs = Number(process.env.AI_TIMEOUT_MS) || 60000;
   abstract providerName: string;
 
   constructor(protected readonly eventEmitter: EventEmitter2) {}
@@ -29,6 +31,8 @@ export abstract class BaseAiProvider implements AiProvider {
       () => this.doGenerate(prompt, options),
       this.logger,
       this.providerName,
+      this.retryAttempts,
+      this.attemptTimeoutMs,
     );
 
     // Emit metrics event asynchronously for token & cost tracking
