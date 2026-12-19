@@ -1,0 +1,79 @@
+name: TestGenAI Backend CI/CD
+
+on:
+  push:
+    branches:
+      - main
+      - staging-pr
+  pull_request:
+    branches:
+      - main
+      - staging-pr
+
+jobs:
+  ci:
+    name: Lint & Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run ESLint
+        run: npx eslint "{src,apps,libs,test}/**/*.ts"
+
+      - name: Build application
+        run: npm run build
+
+      - name: Verify compiled outputs
+        run: |
+          test -f dist/main.js
+          test -f dist/data-source.js
+
+  deploy:
+    name: Deploy to Render (main)
+    needs: ci
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Run production migrations (if DATABASE_URL secret is configured)
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          if [ -n "$DATABASE_URL" ]; then
+            npm ci
+            npm run build
+            npm run migration:run:prod
+          else
+            echo "::notice::DATABASE_URL secret not set in GitHub; migrations will run via Render startCommand."
+          fi
+
+      - name: Trigger Render Deploy Hook
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$RENDER_DEPLOY_HOOK_URL" ]; then
+            echo "::error::Missing RENDER_DEPLOY_HOOK_URL secret in GitHub repository settings."
+            exit 1
+          fi
+          curl -fsS -X POST "$RENDER_DEPLOY_HOOK_URL"
+          echo "Render deployment triggered successfully."
