@@ -10,13 +10,12 @@ export async function withResilience<T>(
   let attempt = 0;
 
   while (attempt < retries) {
+    let timer: NodeJS.Timeout | undefined;
     try {
-      // 1. Timeout Promise
-      const timeoutPromise = new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error('TIMEOUT')), timeoutMs),
-      );
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('TIMEOUT')), timeoutMs);
+      });
 
-      // 2. Race operation against timeout
       return await Promise.race([operation(), timeoutPromise]);
     } catch (error: unknown) {
       attempt++;
@@ -37,11 +36,10 @@ export async function withResilience<T>(
             ? rec.message
             : String(error);
       const isRateLimit = status === 429;
-      const isTimeout = errMsg === 'TIMEOUT';
 
-      if (!isRateLimit && !isTimeout && attempt >= retries) {
+      if (attempt >= retries) {
         logger.error(
-          `[${provider}] Operation failed after ${attempt} attempts: ${errMsg}`,
+          `[${provider}] Operation failed after ${attempt} attempt(s): ${errMsg}`,
         );
         throw error instanceof Error ? error : new Error(errMsg);
       }
@@ -51,6 +49,10 @@ export async function withResilience<T>(
         `[${provider}] Attempt ${attempt} failed (${errMsg}). Retrying in ${backoff}ms...`,
       );
       await new Promise((resolve) => setTimeout(resolve, backoff));
+    } finally {
+      if (timer) {
+        clearTimeout(timer);
+      }
     }
   }
   throw new Error(`[${provider}] Exhausted all retries.`);

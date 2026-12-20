@@ -32,6 +32,9 @@ export class ResilientFallbackProvider extends BaseAiProvider {
   ) {
     super(eventEmitter);
 
+    this.attemptTimeoutMs = Number(process.env.AI_TIMEOUT_MS) || 85000;
+    this.retryAttempts = 2;
+
     // Parse comma-separated keys
     const keys = geminiKeysInput
       .split(',')
@@ -39,7 +42,10 @@ export class ResilientFallbackProvider extends BaseAiProvider {
       .filter(Boolean);
 
     for (const key of keys) {
-      this.geminiProviders.push(new GeminiProvider(key, eventEmitter));
+      // Single attempt per inner provider so fallback rotates quickly within proxy limits
+      this.geminiProviders.push(
+        new GeminiProvider(key, eventEmitter, 1, 25000),
+      );
     }
 
     if (groqApiKey && keys.length > 0) {
@@ -57,7 +63,7 @@ export class ResilientFallbackProvider extends BaseAiProvider {
     );
   }
 
-  private isRateLimitError(err: unknown): boolean {
+  private isRecoverableError(err: unknown): boolean {
     if (!err || typeof err !== 'object') return false;
     const rec = err as Record<string, unknown>;
     const status =
@@ -75,9 +81,14 @@ export class ResilientFallbackProvider extends BaseAiProvider {
 
     return (
       status === 429 ||
+      status >= 500 ||
       msg.includes('resource_exhausted') ||
       msg.includes('quota') ||
-      msg.includes('rate limit')
+      msg.includes('rate limit') ||
+      msg.includes('503') ||
+      msg.includes('unavailable') ||
+      msg.includes('high demand') ||
+      msg.includes('timeout')
     );
   }
 
@@ -102,9 +113,9 @@ export class ResilientFallbackProvider extends BaseAiProvider {
         return response;
       } catch (err: unknown) {
         lastError = err instanceof Error ? err : new Error(String(err));
-        if (this.isRateLimitError(err)) {
+        if (this.isRecoverableError(err)) {
           this.logger.warn(
-            `Gemini Key #${providerIndex + 1} hit rate limit / 429. Rotating to next available key...`,
+            `Gemini Key #${providerIndex + 1} unavailable (${lastError.message}). Rotating to next key/fallback...`,
           );
           continue;
         }
@@ -113,10 +124,10 @@ export class ResilientFallbackProvider extends BaseAiProvider {
       }
     }
 
-    // Step 2: If all Gemini keys exhausted, fall back to Groq
+    // Step 2: If all Gemini keys exhausted or unavailable, fall back to Groq
     if (this.fallbackGroqProvider) {
       this.logger.warn(
-        'All Gemini keys exhausted 429 quota. Falling back to Groq free-tier provider...',
+        'All Gemini keys unavailable or exhausted. Falling back to Groq free-tier provider...',
       );
       try {
         const response = await this.fallbackGroqProvider.generate(

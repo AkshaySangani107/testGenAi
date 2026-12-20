@@ -11,6 +11,8 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      - key: NODE_OPTIONS
+        value: --max-old-space-size=384
       - key: ACTIVE_AI_PROVIDER
         value: gemini
       - key: GEMINI_MODEL
