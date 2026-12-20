@@ -666,4 +666,6 @@ async function seed() {
   await AppDataSource.destroy();
 }
 
-seed().catch(console.error);
+if (require.main === module) {
+  seed().catch(console.error);
+}
