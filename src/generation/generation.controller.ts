@@ -1,4 +1,5 @@
 import { Controller, Post, Body, Get } from '@nestjs/common';
+import { SkipThrottle } from '@nestjs/throttler';
 import { TestGenerationService } from './generation.service';
 import { GenerateTestDto } from './dto/generate.dto';
 import { EvaluateRequestDto } from './dto/evaluate.request.dto';
@@ -20,6 +21,7 @@ export class GenerationController {
     private readonly datasetService: DatasetService,
   ) {}
 
+  @SkipThrottle()
   @Get('health')
   health(): { status: string; version: string } {
     return { status: 'ok', version: '1.0.0' };
