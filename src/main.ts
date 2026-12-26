@@ -6,6 +6,8 @@ import type { Server } from 'http';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
+  const expressApp = app.getHttpAdapter().getInstance() as express.Express;
+  expressApp.set('trust proxy', 1);
   app.enableCors();
   app.useGlobalPipes(new ValidationPipe());
   app.use(express.json({ limit: '10mb' }));
